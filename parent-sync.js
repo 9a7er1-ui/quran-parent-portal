@@ -1541,6 +1541,14 @@ const VN_SUBJECTS = [['islamic', 'الدراسات الإسلامية'], ['tajwe
 const vnState = { items: [] };
 function vnTimesWord(n) { return n === 1 ? 'مرة واحدة' : n === 2 ? 'مرتان' : n + ' مرات'; }
 
+// ما سبق إرساله لكل نوع: النظام الجديد يحفظ الأعداد، والقديم كان يحفظ مفاتيح الخانات (كل مفتاح = مخالفة واحدة)
+function vnSentCounts(rec) {
+  if (rec && rec.counts) return { ...rec.counts };
+  const c = {};
+  for (const k of (rec && rec.keys) || []) { const id = String(k).split('|')[4]; if (id) c[id] = (c[id] || 0) + 1; }
+  return c;
+}
+
 function vnCompute(t, p) {
   const app = window.__app, db = app.db, out = [];
   const sentAll = db.violationNotices || {};
@@ -1549,17 +1557,18 @@ function vnCompute(t, p) {
     if (!defs.length) continue;
     const studs = db.students.filter(s => (s.subject || 'quran') === subject && (s.status || 'active') === 'active');
     for (const s of studs) {
-      const all = [], fresh = [];
-      for (const d of defs) for (let i = 0; i < d.count; i++) {
-        const k = [subject, t, p, s.id, d.id, i].join('|');
-        if (Number(db.coursework[k]) > 0) { all.push({ k, d }); }
+      // كل نوع مخالفة خانة عدّاد واحدة؛ نرسل الزيادة فقط منذ آخر إشعار
+      const tag = [s.studentUid, subject, t, p].join('|'), rec = sentAll[tag] || {};
+      const sentCounts = vnSentCounts(rec);
+      const now = {}, freshCounts = []; let total = 0;
+      for (const d of defs) {
+        let n = 0; for (let i = 0; i < d.count; i++) n += Math.max(0, Math.round(Number(db.coursework[[subject, t, p, s.id, d.id, i].join('|')]) || 0));
+        now[d.id] = n; total += n;
+        const diff = n - (sentCounts[d.id] || 0);
+        if (diff > 0) freshCounts.push([d.name, diff]);
       }
-      if (!all.length) continue;
-      const tag = [s.studentUid, subject, t, p].join('|'), sent = new Set((sentAll[tag] && sentAll[tag].keys) || []);
-      for (const x of all) if (!sent.has(x.k)) fresh.push(x);
-      if (!fresh.length) continue;
-      const count = list => { const m = new Map(); for (const x of list) m.set(x.d.name, (m.get(x.d.name) || 0) + 1); return [...m.entries()]; };
-      out.push({ uid: s.studentUid, name: app.cleanName(s.name), section: s.section || db.sections[0], subject, title, tag, all, fresh, freshCounts: count(fresh), total: all.length, deduction: Math.min(5, Math.floor(all.length / 2)) });
+      if (!total || !freshCounts.length) continue;
+      out.push({ uid: s.studentUid, name: app.cleanName(s.name), section: s.section || db.sections[0], subject, title, tag, now, freshCounts, total, deduction: Math.min(5, Math.floor(total / 2)) });
     }
   }
   return out.sort((a, b) => a.section.localeCompare(b.section, 'ar') || a.name.localeCompare(b.name, 'ar'));
@@ -1639,8 +1648,9 @@ async function vnSend(box, st) {
       if (error) { good = false; break; }
     }
     if (good) {
-      const prev = (db.violationNotices[x.it.tag] && db.violationNotices[x.it.tag].keys) || [];
-      db.violationNotices[x.it.tag] = { keys: [...new Set([...prev, ...x.it.fresh.map(f => f.k)])], at: new Date().toISOString() };
+      const prevCounts = vnSentCounts(db.violationNotices[x.it.tag]), counts = { ...prevCounts };
+      for (const [id, n] of Object.entries(x.it.now)) counts[id] = Math.max(counts[id] || 0, n);
+      db.violationNotices[x.it.tag] = { counts, at: new Date().toISOString() };
       ok++;
     } else fail++;
   }
@@ -2285,6 +2295,29 @@ function fsBadge(text, kind) {
   const c = { ok: ['#e9f6ee', '#1f6b3f', '#9fd0b2'], busy: ['#eef4fb', '#24507a', '#a9c4e0'], warn: ['#fff6e0', '#7a5600', '#e6c46a'], err: ['#fdecea', '#b42318', '#f0a49b'] }[kind] || ['#eef4fb', '#24507a', '#a9c4e0'];
   b.style.background = c[0]; b.style.color = c[1]; b.style.border = '1px solid ' + c[2];
   b.textContent = '☁ ' + text;
+  // تنبيه أحمر كبير أعلى الصفحة عندما تتوقف المزامنة فعليًا (حتى لا تضيع الدرجات بصمت)
+  if (kind === 'ok') { try { localStorage.setItem(FS_LAST_OK_KEY, String(Date.now())); } catch (_) {} fsAlert(''); }
+  else if (kind === 'err' || (kind === 'warn' && /سجّل الدخول|مزامنة يدوية|متوقفة|أعد تحميل/.test(text))) fsAlert(text);
+  else if (kind === 'warn') fsAlertIfStale();
+}
+
+const FS_LAST_OK_KEY = 'quran-last-cloud-ok';
+const FS_STALE_MS = 24 * 3600000; // يومٌ كامل دون مزامنة ناجحة
+function fsAlert(text) {
+  let a = document.getElementById('fsBigAlert');
+  if (!text) { if (a) a.remove(); return; }
+  if (!a) {
+    a = document.createElement('div'); a.id = 'fsBigAlert'; a.className = 'no-print';
+    a.style.cssText = 'position:sticky;top:0;z-index:9999;background:#b42318;color:#fff;font:bold 16px Tahoma,Arial;padding:14px 16px;text-align:center;direction:rtl;cursor:pointer;box-shadow:0 3px 10px rgba(0,0,0,.25);line-height:1.7';
+    a.onclick = () => { const b = document.getElementById('fsAutoBadge'); if (b) b.click(); };
+    document.body.prepend(a);
+  }
+  a.textContent = '⚠ الدرجات لا تُحفظ في السحابة الآن — ' + text + ' — اضغط هنا لإصلاحها، ولا تعتمد على هذا الجهاز وحده.';
+}
+function fsAlertIfStale() {
+  let last = 0; try { last = Number(localStorage.getItem(FS_LAST_OK_KEY)) || 0; } catch (_) {}
+  if (!last) { const base = loadJSON(FS_BASE_KEY, null); last = base && base.at ? +new Date(base.at) : 0; }
+  if (last && Date.now() - last > FS_STALE_MS) fsAlert('آخر مزامنة ناجحة كانت ' + new Date(last).toLocaleString('ar-SA'));
 }
 
 async function fsAutoSession() {
