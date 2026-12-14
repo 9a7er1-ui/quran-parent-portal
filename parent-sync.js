@@ -488,14 +488,18 @@ async function fsPushPayload(payload, meta, prevFull, say) {
   say && say('حفظ النسخة السابقة في سجل النسخ...');
   try { await fsSnapshotCloud(prevFull, 'قبل الرفع', false); } catch (e) { console.warn(e); }
   say && say('جارٍ الرفع...');
-  const { error } = await supa.from('gradebook_state').upsert({ id: FULL_ROW_ID, db: payload, meta, updated_at: new Date().toISOString() });
+  const update = { id: FULL_ROW_ID, db: payload, meta, updated_at: new Date().toISOString() };
+  const response = prevFull
+    ? await supa.from('gradebook_state').update(update).eq('id', FULL_ROW_ID).eq('updated_at', prevFull.updated_at).select('id')
+    : await supa.from('gradebook_state').insert(update).select('id');
+  const { error } = response;
+  if (!error && (!response.data || response.data.length !== 1)) throw new Error('تغيّرت السحابة أثناء الرفع؛ ستُعاد المزامنة.');
   if (error) throw new Error('رفضت السحابة الرفع: ' + error.message + ' (لم يتغير شيء على هذا الجهاز)');
   say && say('التحقق: قراءة النسخة من السحابة ومقارنتها كاملة...');
   const back = await fsFetchRow(FULL_ROW_ID);
   const d = back ? fsDeepDiff(payload, back.db) : { count: -1, paths: [] };
   if (!back || d.count !== 0 || fsFp(back.db) !== fp || back.meta?.fp !== fp) {
-    try { if (prevFull) await supa.from('gradebook_state').upsert(prevFull); else await supa.from('gradebook_state').delete().eq('id', FULL_ROW_ID); } catch (_) {}
-    throw new Error('النسخة المقروءة من السحابة لا تطابق ما رُفع (' + d.count + ' فرق)؛ أُعيدت السحابة لحالتها السابقة ولم يتغير هذا الجهاز.');
+    throw new Error('تغيّرت نسخة السحابة أثناء التحقق؛ حُفظت النسخ الاحتياطية وستُعاد المقارنة.');
   }
 }
 function fsMakeMeta(payload, src, plan) {
@@ -1014,7 +1018,7 @@ function fsReadableDiff(local, cloud, base) {
       }
       continue;
     }
-    if (f === 'auditLog') continue; // سجل التعديلات يتبع النسخة المعتمدة ولا يُعرض كفرق
+    if (f === 'auditLog' || f === 'cellEditTimes') continue; // سجل التعديلات يتبع النسخة المعتمدة ولا يُعرض كفرق
     count++;
     rows.push(['—', FS_FIELD_LABELS[f] || f, fsShowVal(local[f]), fsShowVal(cloud[f]), side(base && base[f], local[f], cloud[f])]);
   }
@@ -1059,10 +1063,10 @@ async function fsShowConflict(ui, actions) {
       m.fromLocal = d.onlyLocal; m.fromCloud = d.onlyCloud;
       fsSim.conflict.merge = m;
       const panel = document.createElement('div'); panel.id = 'fsMergePanel'; panel.className = 'summary-card'; panel.style.cssText = 'border:2px solid #2e7d4f;margin:10px 0';
-      panel.innerHTML = '<b>✓ الحل الموصى به: دمج التغييرات من الطرفين</b><p class="muted">يأخذ ما تغيّر على هذا الجهاز فقط (' + d.onlyLocal + ') وما تغيّر في السحابة فقط (' + d.onlyCloud + ')، فلا يضيع شيء من الطرفين.</p>';
+      panel.innerHTML = '<b>✓ دمج التغييرات واعتماد أحدث تعديل مؤرّخ لكل خانة</b><p class="muted">يأخذ ما تغيّر على هذا الجهاز فقط (' + d.onlyLocal + ') وما تغيّر في السحابة فقط (' + d.onlyCloud + ')، فلا يضيع شيء من الطرفين.</p>';
       if (m.conflicts.length) {
         const w = document.createElement('div');
-        w.innerHTML = '<p style="color:#b42318;font-weight:bold">' + m.conflicts.length + ' خانة غيّرها الطرفان بقيم مختلفة:</p>';
+        w.innerHTML = '<p style="color:#b42318;font-weight:bold">' + m.conflicts.length + ' خانة تحتاج مراجعة لغياب وقت تعديل موثوق:</p>';
         const ul = document.createElement('ul'); for (const x of m.conflicts.slice(0, 30)) { const li = document.createElement('li'); li.textContent = mgDescribe(x, local, row.db) + ': هذا الجهاز ' + fsShowVal(mgIsObj(x.l) && 'value' in x.l ? x.l.value : x.l) + ' — السحابة ' + fsShowVal(mgIsObj(x.c) && 'value' in x.c ? x.c.value : x.c); ul.appendChild(li); }
         w.appendChild(ul); panel.appendChild(w);
         const b1 = document.createElement('button'); b1.type = 'button'; b1.textContent = 'دمج، واعتماد قيم هذا الجهاز في الخانات المشتركة';
@@ -2157,6 +2161,65 @@ async function lcGenerate(box) {
 // لا يعمل إلا إذا كانت نسخة «آخر مزامنة» محفوظة على هذا الجهاز.
 // ============================================================
 const MG_CELL_BUCKETS = ['grades', 'absences', 'tests', 'approvals', 'holidays', 'coursework'];
+// Times are recorded when a value changes, including removals while offline.
+function mgTrackEdits(current, previous) {
+  if (!previous) return;
+  const stamps = Object.assign({}, current.cellEditTimes || {});
+  const record = (before, after, path) => {
+    if (mgSame(before, after)) return;
+    if (path.length === 1 && MG_CELL_BUCKETS.includes(path[0])) {
+      for (const key of new Set([...Object.keys(before || {}), ...Object.keys(after || {})])) {
+        if (!mgSame(before?.[key], after?.[key])) recordCell([...path, key]);
+      }
+      return;
+    }
+    if (path.length === 1 && path[0] === 'students') {
+      const b = new Map((before || []).map(x => [x.id, x]));
+      const c = new Map((after || []).map(x => [x.id, x]));
+      for (const id of new Set([...b.keys(), ...c.keys()])) if (!mgSame(b.get(id), c.get(id))) recordCell([...path, id]);
+      return;
+    }
+    if (mgIsObj(before) && mgIsObj(after)) {
+      for (const key of new Set([...Object.keys(before), ...Object.keys(after)])) record(before[key], after[key], [...path, key]);
+      return;
+    }
+    recordCell(path);
+  };
+  const recordCell = path => { stamps[JSON.stringify(path)] = Date.now(); };
+  for (const field of new Set([...Object.keys(previous), ...Object.keys(current)])) {
+    if (FS_UI_FIELDS.includes(field) || ['cellEditTimes', 'auditLog'].includes(field)) continue;
+    record(previous[field], current[field], [field]);
+  }
+  current.cellEditTimes = stamps;
+}
+function mgConflictTime(db, path) {
+  const parts = path.split('|');
+  const key = MG_CELL_BUCKETS.includes(parts[0]) ? [parts[0], parts.slice(1).join('|')] : parts;
+  const value = db.cellEditTimes?.[JSON.stringify(key)];
+  return Number.isFinite(value) && value > 0 ? value : null;
+}
+function mgLatestConflicts(merged, conflicts, local, cloud) {
+  const pending = [];
+  let result = merged;
+  for (const conflict of conflicts) {
+    const l = mgConflictTime(local, conflict.path), c = mgConflictTime(cloud, conflict.path);
+    if (l === null || c === null || l === c) { pending.push(conflict); continue; }
+    result = mgApplyChoice(result, [conflict], l > c ? 'local' : 'cloud');
+  }
+  // A recitation grade and an absence occupy the same visible cell.
+  for (const key of Object.keys(result.grades || {})) {
+    if (!result.absences?.[key]) continue;
+    const grade = mgConflictTime(result, 'grades|' + key), absence = mgConflictTime(result, 'absences|' + key);
+    if (grade !== null && absence !== null && grade !== absence) {
+      if (grade > absence) delete result.absences[key]; else delete result.grades[key];
+    } else if (!pending.some(x => x.path === 'grades|' + key)) {
+      // Keep the pair for explicit review when its chronology is unknown.
+      pending.push({ path:'grades|' + key, l:local.grades?.[key], c:cloud.grades?.[key] });
+      pending.push({ path:'absences|' + key, l:local.absences?.[key], c:cloud.absences?.[key] });
+    }
+  }
+  return { merged:result, conflicts:pending, resolved:conflicts.length - pending.length };
+}
 function mgSame(a, b) { return fsCanon(a === undefined ? null : a) === fsCanon(b === undefined ? null : b); }
 function mgIsObj(x) { return x && typeof x === 'object' && !Array.isArray(x); }
 function mgValue(b, l, c, path, conf, atomic) {
@@ -2205,18 +2268,28 @@ function fsThreeWayMerge(base, local, cloud) {
   const keys = new Set([...Object.keys(base || {}), ...Object.keys(local || {}), ...Object.keys(cloud || {})]);
   for (const f of keys) {
     if (FS_UI_FIELDS.includes(f)) { merged[f] = fsClone(local[f] !== undefined ? local[f] : cloud[f]); continue; }
+    if (f === 'cellEditTimes') {
+      merged[f] = {};
+      for (const key of new Set([...Object.keys(local[f] || {}), ...Object.keys(cloud[f] || {})])) {
+        const value = Math.max(local[f]?.[key] || 0, cloud[f]?.[key] || 0);
+        if (Number.isFinite(value) && value > 0) merged[f][key] = value;
+      }
+      continue;
+    }
     if (f === 'students') { merged[f] = mgStudents(base.students, local.students, cloud.students, conf); continue; }
     if (f === 'auditLog') { merged[f] = mgAudit(base.auditLog, local.auditLog, cloud.auditLog); continue; }
     if (MG_CELL_BUCKETS.includes(f)) { merged[f] = mgMap(base[f], local[f], cloud[f], f, conf); continue; }
     const v = mgValue(base[f], local[f], cloud[f], f, conf, false);
     if (v !== undefined) merged[f] = fsClone(v);
   }
-  return { merged: fsClone(merged), conflicts: conf };
+  return mgLatestConflicts(fsClone(merged), conf, local, cloud);
 }
 function mgApplyChoice(merged, conflicts, choice) {
   const out = fsClone(merged);
   for (const x of conflicts) {
-    const val = choice === 'cloud' ? x.c : x.l, parts = x.path.split('|');
+    const val = choice === 'cloud' ? x.c : x.l;
+    const split = x.path.split('|');
+    const parts = MG_CELL_BUCKETS.includes(split[0]) ? [split[0], split.slice(1).join('|')] : split;
     let obj = out;
     if (parts[0] === 'students') {
       const i = out.students.findIndex(s => s.id === parts[1]);
@@ -2404,7 +2477,28 @@ async function fsAutoRun(reason) {
       await fsAutoReceive(local);
       return;
     }
-    fsBadge('⚠ تعارض: عُدّل هذا الجهاز وجهاز آخر قبل المزامنة. لم يُكتب شيء — اضغط هنا ثم «عرض الفروق»', 'err');
+    const full = await fsFetchRow(FULL_ROW_ID);
+    const baseline = await fsLoadBaseContent();
+    if (baseline && full?.db) {
+      fsVerifyCloudRow(full, (ok, label) => { if (!ok) throw new Error(label); });
+      const plan = fsThreeWayMerge(baseline, local, full.db);
+      if (!plan.conflicts.length) {
+        fsBadge('جارٍ دمج التعديلات واعتماد الأحدث لكل خانة...', 'busy');
+        const bk = await fsMakeBackup('دمج تلقائي بأحدث تعديل', { full }, { silent:true });
+        await fsSnapshotCloud(full, 'قبل الدمج التلقائي', true);
+        if (fsFp(fsReadStoredDb()) !== fsFp(local)) { fsAutoAgain = true; return; }
+        if (!fsValidDb(plan.merged)) throw new Error('نتيجة الدمج غير صالحة.');
+        const meta = fsMakeMeta(plan.merged, plan.merged, { firstTransfer:false, removed:[] });
+        await fsPushPayload(plan.merged, meta, full, null);
+        if (fsFp(fsReadStoredDb()) !== fsFp(local)) {
+          // Preserve edits entered during the network request for the next three-way merge.
+          fsAutoAgain = true; return;
+        }
+        await fsReplaceLocal(plan.merged, 'merge', bk.id);
+        return;
+      }
+    }
+    fsBadge('تعارض قديم أو وقت تعديل غير معروف — افتح «عرض الفروق» للمراجعة', 'err');
   } catch (e) {
     fsBadge('توقفت المزامنة التلقائية دون أي تغيير: ' + e.message, 'err');
   } finally {
@@ -2443,6 +2537,7 @@ async function fsBoot() {
   setTimeout(awCheck, 25000);
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') setTimeout(awCheck, 8000); });
 }
+window.__beforeSave = mgTrackEdits;
 if (window.__app) fsBoot(); else window.addEventListener('app-ready', fsBoot, { once: true });
 
 async function renderParentTab(root) {
@@ -2870,3 +2965,4 @@ function renderMigrationReview(container, onConfirm) {
 
 // وضع الفحص: تعطيل مراجعة الترحيل التلقائية؛ قد تغيّر هوية الطلاب عند التأكيد.
 // لا تنفّذ هذه النسخة أي عملية رفع أو استقبال لبيانات سجل الدرجات.
+

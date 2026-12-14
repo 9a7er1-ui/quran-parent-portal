@@ -193,7 +193,7 @@ function logEvent(type,text,studentUid=''){
  db.auditLog.unshift({id:uid(),at:new Date().toISOString(),type,text,studentUid});
  if(db.auditLog.length>500)db.auditLog.length=500;
 }
-function save(){try{localStorage.setItem(storage,JSON.stringify(db));storageOK=true}catch(_){storageOK=false}try{window.__onSave&&window.__onSave(db)}catch(_){}}function say(s,error=false){$('status').textContent=s+(storageOK?'':' — التخزين المحلي غير متاح، نزّل نسخة احتياطية.');$('status').classList.toggle('error',error)}const subjectNames={quran:'القرآن الكريم',islamic:'الدراسات الإسلامية',tajweed:'التجويد',life:'المهارات الحياتية'};
+function save(){try{if(window.__beforeSave)window.__beforeSave(db,JSON.parse(localStorage.getItem(storage)||"null"));localStorage.setItem(storage,JSON.stringify(db));storageOK=true}catch(_){storageOK=false}try{window.__onSave&&window.__onSave(db)}catch(_){}}function say(s,error=false){$('status').textContent=s+(storageOK?'':' — التخزين المحلي غير متاح، نزّل نسخة احتياطية.');$('status').classList.toggle('error',error)}const subjectNames={quran:'القرآن الكريم',islamic:'الدراسات الإسلامية',tajweed:'التجويد',life:'المهارات الحياتية'};
 const isLifeSection=name=>name==='أول متوسط ٦'||name==='1/6'||name==='١/٦'||/أول\s*متوسط\s*[٦6]$/.test(name||'');
 const sectionSubjects=section=>isLifeSection(section)?['quran','islamic','tajweed','life']:['quran','islamic','tajweed'];
 const visibleStudents=()=>db.students.filter(s=>(s.subject||'quran')===db.activeSubject&&(s.section||db.sections[0])===db.activeSection&&(s.status||'active')==='active');
@@ -837,4 +837,5 @@ Object.defineProperty(window.__app,'db',{get:()=>db});
 
 window.dispatchEvent(new Event('app-ready'));
 })();
-</script><script src="./parent-sync.js?v=20261130-viol"></script></html>
+</script><script src="./parent-sync.js?v=20261214-cell-times"></script></html>
+

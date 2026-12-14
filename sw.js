@@ -4,7 +4,7 @@
 // • عند انقطاع الإنترنت: تُعرض آخر نسخة محفوظة، فيفتح التطبيق ويرصد كالمعتاد.
 // • لا يُخزَّن أي اتصال بقاعدة البيانات (Supabase) ولا أي بيانات طلاب؛ البيانات تبقى في التخزين المحلي كما هي.
 // ============================================================
-const CACHE = 'quran-app-offline-v4';
+const CACHE = 'quran-app-offline-v5';
 const CORE = ['./', './index.html', './parent-sync.js', './manifest.json', './manifest.webmanifest', './icon-192.png', './icon-512.png', './student.html'];
 const CDN_HOSTS = ['cdn.jsdelivr.net', 'cdnjs.cloudflare.com', 'unpkg.com'];
 
