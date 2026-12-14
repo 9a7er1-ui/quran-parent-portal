@@ -141,7 +141,7 @@ table tbody tr:hover td.name-col{background:#e8f4ed}
 <button type="button" data-area="data">إدارة بيانات</button>
 </nav><nav id="tabs" class="no-print"></nav><section id="scope" class="no-print"><label class="scope-control">المادة <select id="subjectSelect"><option value="quran">القرآن الكريم</option><option value="islamic">الدراسات الإسلامية</option><option value="tajweed">التجويد</option><option value="life">المهارات الحياتية</option></select></label><label class="scope-control">الشعبة <select id="sectionSelect"></select></label><label class="scope-control">بعد كتابة الدرجة <select id="entryMove"><option value="down">ينتقل إلى الخانة الأسفل</option><option value="next">ينتقل إلى الخانة اليسرى</option><option value="stay">يبقى في الخانة نفسها</option></select></label><span id="scopeNote" class="muted"></span></section><section id="dashboard" class="hide"><h3>لوحة المتابعة</h3>
 <p class="muted">ملخص سريع لحالة الشعب والرصد. هذه اللوحة للمتابعة أثناء التطوير ولا تغيّر أي درجة.</p>
-<div id="dashboardBody"></div></section><section id="register"><h3>كشف التسميع</h3><p class="muted"></p><div class="scroll"><table><thead id="head"></thead><tbody id="body"></tbody></table></div></section><section id="calendar" class="hide"><h3>التقويم والإجازات</h3><p class="muted">حدد الفصل والفترة والأسبوع من «الكشف المعروض» أعلاه، ثم عيّن أيام الإجازة. تُستبعد الإجازة من عدد الدروس المطلوبة بلا تعويض. لا يمكن اعتماد إجازة في يوم يحتوي على درجات أو غياب قبل مراجعة تلك السجلات؛ لن تُحذف بيانات الطلاب تلقائيًا.</p><div id="calendarDays"></div><p id="calendarNote" class="muted"></p></section><section id="students" class="hide"><h3>الطلاب</h3><div class="no-print"><input id="newSection" placeholder="اسم الشعبة الجديدة"><button id="createSection" type="button">إنشاء شعبة</button></div><p id="studentsScope" class="muted"></p>
+<div id="dashboardBody"></div></section><section id="register"><h3>كشف التسميع</h3><details id="compensation"><summary>معاينة تعويض القرآن · ٢١/٥ إلى ٩/٦</summary><label>الأسبوع الذي يبدأ في السجل يوم ٢١/٥ <select id="compensationWeek"><option value="">اختر الأسبوع</option><option value="2">الثالث</option><option value="3">الرابع</option></select></label><div id="compensationPreview"></div></details><p class="muted"></p><div class="scroll"><table><thead id="head"></thead><tbody id="body"></tbody></table></div></section><section id="calendar" class="hide"><h3>التقويم والإجازات</h3><p class="muted">حدد الفصل والفترة والأسبوع من «الكشف المعروض» أعلاه، ثم عيّن أيام الإجازة. تُستبعد الإجازة من عدد الدروس المطلوبة بلا تعويض. لا يمكن اعتماد إجازة في يوم يحتوي على درجات أو غياب قبل مراجعة تلك السجلات؛ لن تُحذف بيانات الطلاب تلقائيًا.</p><div id="calendarDays"></div><p id="calendarNote" class="muted"></p></section><section id="students" class="hide"><h3>الطلاب</h3><div class="no-print"><input id="newSection" placeholder="اسم الشعبة الجديدة"><button id="createSection" type="button">إنشاء شعبة</button></div><p id="studentsScope" class="muted"></p>
 <div id="studentStats" class="student-stats no-print"></div>
 <div class="student-filters no-print">
 <label>عرض الطلاب <select id="studentStatusFilter">
@@ -369,6 +369,94 @@ function cloneRecord(value){return value===undefined?undefined:JSON.parse(JSON.s
 function fillQuranWeekWithSeven(){const {t,p,w}=db.view,students=visibleStudents(),eligible=days.map((day,d)=>({day,d,kBase:key(t,p,w,d,'')})).filter(x=>!testDay(p,w,x.d)&&!holiday(t,p,w,x.d));if(!students.length)return say('لا يوجد طلاب في الشعبة.',true);if(!eligible.length)return say('لا توجد أيام قابلة للرصد في هذا الأسبوع.',true);let occupied=0,absent=0;for(const st of students)for(const day of eligible){const k=key(t,p,w,day.d,st.id);if(db.grades[k]!==undefined)occupied++;if(db.absences[k])absent++}if(!confirm('هل تريد تعبئة درجات القرآن للأسبوع '+(w+1)+' بدرجة ٧ في جميع خانات الأحد إلى الخميس لعدد '+students.length+' طالبًا؟'+(occupied?'\nستُستبدل '+occupied+' درجات مسجلة.':'')+(absent?'\nستُزال '+absent+' حالات غياب من الخانات التي ستُعبأ.':'')+'\nسيُلغى اعتماد الفترة للطلاب المتأثرين.'))return;const snapshot={t,p,w,cells:[],approvals:{}};for(const st of students){const ak=tk(t,p,st.id);if(!hasOwn(snapshot.approvals,ak))snapshot.approvals[ak]={had:hasOwn(db.approvals,ak),value:cloneRecord(db.approvals[ak])};for(const day of eligible){const k=key(t,p,w,day.d,st.id),old=db.grades[k],absence=db.absences[k],position=pos(t,p,w,day.d);snapshot.cells.push({k,hadGrade:hasOwn(db.grades,k),grade:cloneRecord(old),hadAbsence:hasOwn(db.absences,k),absence:cloneRecord(absence)});db.grades[k]={value:7,mark:old?.mark==='early'||old?.mark==='late'?old.mark:old&&old.value!==7?'modified':!old&&position>now()?'early':!old&&position<now()?'late':old?.mark||'',distinguished:!!old?.distinguished,madeUpAbsence:!!(old?.madeUpAbsence||absence)};const cell=snapshot.cells[snapshot.cells.length-1];cell.applied=db.grades[k];delete db.absences[k]}delete db.approvals[ak]}weekBulkUndo=snapshot;logEvent('bulk-quran-week','عُبئت درجات القرآن بدرجة ٧ لجميع خانات الأسبوع '+(w+1)+' لعدد '+students.length+' طالبًا.');save();register();say('تمت تعبئة درجات الأسبوع بدرجة ٧. يمكنك التراجع من الرمز المجاور لاسم الطالب.')}
 function undoQuranWeekFill(){const snap=weekBulkUndo;if(!snap)return say('لا توجد تعبئة أسبوعية يمكن التراجع عنها.',true);const changed=snap.cells.some(c=>db.grades[c.k]!==c.applied||hasOwn(db.absences,c.k))||Object.keys(snap.approvals).some(k=>hasOwn(db.approvals,k));if(changed)return say('تعذر التراجع؛ لأن بعض درجات الأسبوع أو اعتماد الفترة تغيّر بعد التعبئة.',true);for(const c of snap.cells){if(c.hadGrade)db.grades[c.k]=cloneRecord(c.grade);else delete db.grades[c.k];if(c.hadAbsence)db.absences[c.k]=cloneRecord(c.absence);else delete db.absences[c.k]}for(const k of Object.keys(snap.approvals)){const a=snap.approvals[k];if(a.had)db.approvals[k]=cloneRecord(a.value);else delete db.approvals[k]}weekBulkUndo=null;logEvent('undo-quran-week','تم التراجع عن آخر تعبئة أسبوعية لدرجات القرآن.');save();register();say('تم التراجع واستعادة الدرجات والغياب والاعتمادات السابقة.')}
 function hasOwn(obj,key){return Object.prototype.hasOwnProperty.call(obj,key)}
+const compensationRoster = new Set([1822301621,872130450,2433659289,3532124064,2267860076,1897009984,3114014101,2371382484,2488496092,442227687,2544225615,752418938,546572265,3402829962,849727208,3305733824,1839917076,1455481069,2958005925,997144867,2750189767,1333747645]);
+function compensationPlan(startWeek) {
+  const plan = [];
+  const matched = new Set();
+  for (const student of db.students) {
+    if ((student.subject || 'quran') !== 'quran' || (student.status || 'active') !== 'active') continue;
+    const normalized = student.name.trim().replace(/\s+/g, ' ');
+    const digest = compensationNameKey(normalized);
+    if (!compensationRoster.has(digest)) continue;
+    if (matched.has(digest)) throw Error('تكرر اسم في القائمة. راجع السجل قبل الاعتماد.');
+    matched.add(digest);
+    const weeks = [];
+    for (const [offset, [period, week]] of [[0, 6], [1, 0], [1, 1]].entries()) {
+      const cells = [];
+      for (let day = 0; day < 5; day++) {
+        const from = key(0, period, week, day, student.id);
+        const to = key(0, 1, startWeek + offset, day, student.id);
+        const source = db.grades[from]?.value;
+        const valid = source != null && /^[0-7]$/.test(String(source));
+        let value = null;
+        let label = '—';
+        if (hasOwn(db.grades, to) || db.absences[to]) label = 'مرصود';
+        else if (!testDay(period, week, day) && !holiday(0,period,week,day) && !holiday(0,1,startWeek+offset,day)) {
+          if (db.absences[from] && !hasOwn(db.grades,from)) value = 'غ';
+          else if (valid && !db.absences[from]) value = Number(source);
+          if (value !== null) label = String(value).replace(/\d/g,d=>'٠١٢٣٤٥٦٧٨٩'[d]);
+        }
+        cells.push({to,value,label});
+      }
+      weeks.push(cells);
+    }
+    plan.push({id:student.id,name:student.name,weeks});
+  }
+  if (matched.size !== compensationRoster.size) throw Error('لم تكتمل مطابقة الطلاب الـ٢٢. افتح السجل المتزامن ثم أعد المعاينة.');
+  return plan;
+}
+function compensationNameKey(name) {
+  let hash = 2166136261;
+  for (const letter of name) hash = Math.imul(hash ^ letter.charCodeAt(0), 16777619);
+  return hash >>> 0;
+}
+function showCompensation(startWeek) {
+  const host = $('compensationPreview');
+  host.replaceChildren();
+  let plan;
+  try { plan = compensationPlan(startWeek); } catch (err) {host.textContent = err.message; return;}
+  const table = e('table'), header = e('tr');
+  for (const title of ['الطالب','٢١/٥–٢٥/٥','٢٨/٥–٢/٦','٥/٦–٩/٦']) header.append(e('th',title));
+  table.append(header);
+  let count = 0;
+  for (const row of plan) {
+    const tr = e('tr'); tr.append(e('td',row.name));
+    for (const week of row.weeks) {
+      tr.append(e('td',week.map(c=>c.label).join('، ')));
+      count += week.filter(c=>c.value!==null).length;
+    }
+    table.append(tr);
+  }
+  const scroll = e('div'); scroll.className = 'scroll'; scroll.append(table);
+  const apply = e('button','اعتماد التعويض'); apply.type='button'; apply.disabled=!count;
+  host.append(e('p','الأيام من الأحد إلى الخميس. «مرصود» خانة محفوظة، والشرطة تعني أن المصدر لا يوفر درجة قابلة للنقل.'),scroll,apply);
+  apply.onclick = () => {
+    const disk = localStorage.getItem(storage);
+    if (!disk || JSON.stringify(JSON.parse(disk)) !== JSON.stringify(db) ||
+        JSON.stringify(compensationPlan(startWeek)) !== JSON.stringify(plan)) {
+      host.textContent='تغيّر السجل. أعد تحميل الصفحة ثم افتح المعاينة مرة أخرى.'; return;
+    }
+    const old = JSON.parse(disk);
+    for (const row of plan) {
+      for (const cell of row.weeks.flat()) {
+        if (cell.value===null) continue;
+        if (cell.value==='غ') db.absences[cell.to]=true;
+        else db.grades[cell.to]={value:cell.value,mark:'',distinguished:false,madeUpAbsence:false};
+        delete db.approvals[tk(0,1,row.id)];
+      }
+    }
+    save();
+    if (!storageOK) {db=old;host.textContent='تعذر حفظ الدرجات على الجهاز.';return;}
+    register();
+    host.textContent='تم اعتماد التعويض وحفظه على هذا الجهاز.';
+  };
+}
+
+$('compensationWeek').onchange = function () {
+  $('compensationPreview').replaceChildren();
+  if (this.value === '2' || this.value === '3') showCompensation(Number(this.value));
+};
+
 function register(){const rn=$('register').querySelector('.daily-score-note');if(!rn){const n=e('div','الرصد اليومي للقرآن الكريم: الدرجة الكاملة لكل خانة ٧ درجات.');n.className='course-guide daily-score-note';$('register').insertBefore(n,$('register').children[1]||null);}const {t,p,w}=db.view,h=e('tr'),studentHead=e('th');studentHead.className='student-head';studentHead.append(e('span','الطالب'));const weekActions=e('div');weekActions.className='week-bulk-actions';const fillBtn=e('button');fillBtn.textContent='◢';fillBtn.type='button';fillBtn.className='week-fill-btn';fillBtn.title='تعبئة جميع خانات الأسبوع بدرجة ٧';fillBtn.setAttribute('aria-label','تعبئة جميع خانات الأسبوع بدرجة ٧');fillBtn.onclick=fillQuranWeekWithSeven;const undoBtn=e('button');undoBtn.textContent='↶';undoBtn.type='button';undoBtn.className='week-undo-btn';undoBtn.title='التراجع عن آخر تعبئة أسبوعية';undoBtn.setAttribute('aria-label','التراجع عن آخر تعبئة أسبوعية');undoBtn.disabled=!weekBulkUndo;undoBtn.onclick=undoQuranWeekFill;weekActions.append(fillBtn,undoBtn);studentHead.append(weekActions);h.append(studentHead);days.forEach((day,d)=>{const th=e('th');if(testDay(p,w,d)||holiday(t,p,w,d)){th.textContent=testDay(p,w,d)?day+' — اختبار':day+' — إجازة';h.append(th);return;}const box=e('div');box.className='bulk-course-head';box.append(e('div',day));const inp=e('input');inp.type='text';inp.inputMode='numeric';inp.className='bulk-course-input';inp.placeholder='0–7';inp.title='درجة موحدة لتسميع هذا اليوم';const b=e('button','تعميم');b.type='button';b.className='bulk-course-btn';b.onclick=()=>{const raw=normal(inp.value.trim());if(!/^[0-7]$/.test(raw))return say('درجة تسميع القرآن عدد صحيح من 0 إلى 7.',true);const students=visibleStudents(),value=Number(raw);if(!students.length)return say('لا يوجد طلاب في الشعبة.',true);const occupied=students.filter(st=>db.grades[key(t,p,w,d,st.id)]!==undefined||db.absences[key(t,p,w,d,st.id)]).length;if(!confirm('هل تريد تعميم درجة '+value+' على '+students.length+' طالبًا في '+day+'؟'+(occupied?'\nستُستبدل درجات أو حالات غياب مسجلة لدى '+occupied+' طالبًا.':'')+'\nسيُلغى اعتماد الفترة للطلاب المتأثرين.'))return;for(const st of students){const k=key(t,p,w,d,st.id),old=db.grades[k];db.grades[k]={value,mark:old?.mark==='early'||old?.mark==='late'?old.mark:old&&old.value!==value?'modified':old?.mark||'',distinguished:!!old?.distinguished,madeUpAbsence:!!old?.madeUpAbsence};delete db.absences[k];delete db.approvals[tk(t,p,st.id)]}logEvent('bulk-quran','عُممت درجة '+value+' لتسميع '+day+' على '+students.length+' طالبًا.');save();register();say('تم تعميم درجة التسميع، ويمكن تعديل درجات الطلاب منفردة.')};inp.onkeydown=ev=>{if(ev.key==='Enter'){ev.preventDefault();b.click()}};box.append(inp,b);th.append(box);h.append(th)});h.append(e('th','مجموع الأسبوع'));$('head').replaceChildren(h);$('body').replaceChildren();visibleStudents().forEach((s,si)=>{const tr=e('tr');const nt=e('td');nt.append(studentNameLink(s));tr.append(nt);let sum=0,count=0;days.forEach((day,d)=>{const td=e('td'),k=key(t,p,w,d,s.id),absence=db.absences[k],entry=absence?undefined:db.grades[k],position=pos(t,p,w,d);td.className='grade-cell';td.dataset.gradeKey=k;if(holiday(t,p,w,d)){td.textContent='إجازة';tr.append(td);return}if(testDay(p,w,d)){td.textContent='اختبار';tr.append(td);return}if(entry){sum+=entry.value;count++}const stack=e('div');stack.className='grade-stack';const invalidate=()=>{delete db.approvals[tk(t,p,s.id)];save()};const deleteGrade=()=>{if(!db.grades[k])return;if(!confirm('هل تريد حذف درجة '+s.name+' ليوم '+day+' من الأسبوع '+(w+1)+'؟ ستعود الخانة فارغة (—)، ولن تُسجّل صفرًا.'))return;delete db.grades[k];invalidate();edit='';say('حُذفت الدرجة وعادت الخانة فارغة، وأُلغي اعتماد الفترة إن كان موجودًا.');register()};const editGrade=()=>{edit=k;register()};const toggleStar=()=>{const item=db.grades[k];if(!item)return;item.distinguished=!item.distinguished;invalidate();say(item.distinguished?'أُضيف التميّز للطالب '+s.name:'أُزيل التميّز للطالب '+s.name);register()};const actions=()=>{const row=e('div');row.className='grade-actions';const action=(letter,cls,title,fn)=>{const b=e('button',letter);b.type='button';b.className='grade-action '+cls;b.title=title;b.setAttribute('aria-label',title);b.onclick=fn;row.append(b)};action('ح','action-delete','حذف الدرجة',deleteGrade);action('ع','action-edit','تعديل الدرجة',editGrade);action('ج','action-star'+(db.grades[k]?.distinguished?' selected':''),db.grades[k]?.distinguished?'إزالة التميّز':'إضافة التميّز',toggleStar);return row};if(edit===k){const inp=e('input');inp.className='grade-editor';inp.inputMode='numeric';inp.maxLength=1;inp.value=entry?.value??'';inp.onchange=()=>{const v=normal(inp.value);if(v.trim()===''){inp.value=db.grades[k]?.value??'';return say('لإفراغ الخانة استخدم زر ح؛ الفراغ ليس صفرًا.',true)}if(!/^[0-7]$/.test(v)){inp.value=db.grades[k]?.value??'';return say('درجة التسميع من ٠ إلى ٧ فقط.',true)}const old=db.grades[k],mark=old?.mark;db.grades[k]={value:Number(v),mark:mark==='early'||mark==='late'?mark:old&&old.value!==Number(v)?'modified':!old&&position>now()?'early':!old&&position<now()?'late':mark||'',distinguished:!!old?.distinguished,madeUpAbsence:!!(old?.madeUpAbsence||absence)};delete db.absences[k];logEvent('grade',(old?'عُدلت':'رُصدت')+' درجة القرآن للطالب «'+s.name+'» إلى '+v+'.',s.studentUid);invalidate();say('حُفظت الدرجة، وأُلغي اعتماد الفترة إن كان موجودًا.');edit='';register()};inp.onblur=()=>{if(edit===k){edit='';register()}};inp.onkeydown=ev=>{
  if(['ArrowLeft','ArrowRight','ArrowUp','ArrowDown'].includes(ev.key)){quranArrowKey(ev);return}
  if(ev.key==='Enter'||ev.key==='Tab'){ev.preventDefault();inp.blur()}
