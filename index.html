@@ -867,10 +867,10 @@ function noorResults(){
  const combinedHeads=['الطالب','تسميع القرآن /٢٠','المشاركة /١٠','الواجبات /١٠','الأعمال المستمرة /٤٠','اختبارات القرآن /٣٠','اختبارات الإسلامية /٣٠','الاختبارات /٦٠','المجموع /١٠٠'];
  const tajweedHeads=['الطالب','المشاركة /١٠','الواجبات /١٠','الإثراء /٢٠','الأعمال المستمرة /٤٠','الاختبارات التحريرية /٣٠','التطبيق العملي /٣٠','الاختبارات والتطبيق /٦٠','المجموع /١٠٠'];
  const lifeHeads=['الطالب','المشاركة /١٠','الواجبات /١٠','البحوث والمشروعات والتقارير /١٠','التطبيقات والأنشطة الصفية /١٠','الأعمال المستمرة /٤٠','الاختبارات /٦٠','المجموع /١٠٠'];
- const compactHeads=['الطالب','الأعمال المستمرة /٤٠',isCombined||isLife?'الاختبارات /٦٠':'الاختبارات والتطبيق /٦٠','المجموع النهائي /١٠٠'];
+ const compactHeads=['الطالب',isCombined||isLife?'الاختبارات /٦٠':'الاختبارات والتطبيق /٦٠','الأعمال المستمرة /٤٠','المجموع النهائي /١٠٠'];
  const compact=noorViewMode==='compact';
  const heads=compact?compactHeads:[...(isCombined?combinedHeads:isLife?lifeHeads:tajweedHeads),'المخالفات','الخصم','حالة الرصد'];
- const cells=r=>compact?[r.name,r.continuous,r.exams,r.total]:isCombined?[r.name,r.daily??'—',r.participation??'—',r.homework??'—',r.continuous??'—',r.qTests??'—',r.islamicTests??'—',r.exams??'—',r.total??'—',r.violations??'—',r.deduction??'—',r.complete?'مكتمل حسابيًّا':'غير مكتمل']:isLife?[r.name,...r.items.slice(0,4),r.continuous,r.exams,r.total,r.violations,r.deduction,r.complete?'مكتمل':'غير مكتمل']:[r.name,...r.items.slice(0,3),r.continuous,...r.items.slice(3),r.exams,r.total,r.violations,r.deduction,r.complete?'مكتمل':'غير مكتمل'];
+ const cells=r=>compact?[r.name,r.exams,r.continuous,r.total]:isCombined?[r.name,r.daily??'—',r.participation??'—',r.homework??'—',r.continuous??'—',r.qTests??'—',r.islamicTests??'—',r.exams??'—',r.total??'—',r.violations??'—',r.deduction??'—',r.complete?'مكتمل حسابيًّا':'غير مكتمل']:isLife?[r.name,...r.items.slice(0,4),r.continuous,r.exams,r.total,r.violations,r.deduction,r.complete?'مكتمل':'غير مكتمل']:[r.name,...r.items.slice(0,3),r.continuous,...r.items.slice(3),r.exams,r.total,r.violations,r.deduction,r.complete?'مكتمل':'غير مكتمل'];
  heads.forEach((x,i)=>{const th=e('th',x);if(!compact&&i>=heads.length-3)th.className='noor-screen-only';hdr.append(th)});table.append(hdr);
  for(const r of rows){const tr=e('tr');cells(r).forEach((v,i)=>{const td=e('td',String(v??'—'));if(!compact&&i>=heads.length-3)td.className='noor-screen-only';tr.append(td)});table.append(tr)}
  wrap.append(table);host.append(wrap);
